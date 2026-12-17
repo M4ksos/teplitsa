@@ -1,0 +1,250 @@
+@page "/plan"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Agronomist")]
+@using Teplitsa.Domain
+@using Teplitsa.Web.Models
+@using Teplitsa.Web.Services
+@inject GreenhouseFacade Facade
+@inject GreenhouseSimulation Sim
+@implements IDisposable
+
+<PageTitle>Планы выращивания</PageTitle>
+<h1>Планы выращивания</h1>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">@error</div>
+}
+@if (info is not null)
+{
+    <div class="alert alert-success">@info</div>
+}
+
+<h4>Цикл выращивания</h4>
+@if (Sim.IsRunning)
+{
+    var cycle = Sim.Cycle!;
+    <p>
+        Идёт цикл: <strong>@cycle.Plan.CropName</strong>, начат @cycle.StartedAt.ToString("dd.MM.yyyy HH:mm"),
+        сейчас @cycle.CurrentDay(DateTime.Now)-е сутки из @cycle.Plan.LastDay.
+    </p>
+    @if (!confirmFinish)
+    {
+        <button class="btn btn-warning" @onclick="() => confirmFinish = true">Завершить цикл</button>
+    }
+    else
+    {
+        <span class="me-2">Завершить цикл досрочно?</span>
+        <button class="btn btn-danger me-2" @onclick="FinishCycleAsync">Да, завершить</button>
+        <button class="btn btn-secondary" @onclick="() => confirmFinish = false">Отмена</button>
+    }
+}
+else
+{
+    <p>
+        @(Sim.Cycle is null ? "Цикл ещё не запускался." : "Предыдущий цикл завершён.")
+        Выберите план и запустите новый цикл.
+    </p>
+    @if (plans.Count == 0)
+    {
+        <p class="text-muted">Сначала сохраните хотя бы один план.</p>
+    }
+    else
+    {
+        <div class="d-flex gap-2 align-items-center mb-3" style="max-width:520px">
+            <select class="form-select" @bind="planToStart">
+                @foreach (var p in plans)
+                {
+                    <option value="@p.Id">@p.CropName</option>
+                }
+            </select>
+            <button class="btn btn-success" @onclick="StartCycleAsync" disabled="@busy">Запустить цикл</button>
+        </div>
+    }
+}
+
+<hr />
+<h4>Редактор плана</h4>
+
+<div class="d-flex gap-2 align-items-center mb-3" style="max-width:520px">
+    <select class="form-select" @bind="selectedPlanId" @bind:after="OnPlanSelected">
+        <option value="0">— новый план —</option>
+        @foreach (var p in plans)
+        {
+            <option value="@p.Id">@p.CropName</option>
+        }
+    </select>
+</div>
+
+<div class="mb-3" style="max-width:520px">
+    <label class="form-label">Культура</label>
+    <input class="form-control" @bind="model.CropName" placeholder="Например, Тюльпаны" />
+</div>
+
+@foreach (var stage in model.Stages)
+{
+    var stageNumber = model.Stages.IndexOf(stage) + 1;
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <strong>Стадия @stageNumber</strong>
+            <button class="btn btn-sm btn-outline-danger" @onclick="() => model.Stages.Remove(stage)">Удалить стадию</button>
+        </div>
+        <div class="card-body">
+            <div class="row g-2 mb-3">
+                <div class="col-6 col-md-2">
+                    <label class="form-label">Сутки с</label>
+                    <input type="number" class="form-control" @bind="stage.DayFrom" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">по</label>
+                    <input type="number" class="form-control" @bind="stage.DayTo" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">pH от</label>
+                    <input type="number" step="0.1" class="form-control" @bind="stage.MinPh" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">pH до</label>
+                    <input type="number" step="0.1" class="form-control" @bind="stage.MaxPh" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">Влажность от, %</label>
+                    <input type="number" class="form-control" @bind="stage.MinHumidity" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">до, %</label>
+                    <input type="number" class="form-control" @bind="stage.MaxHumidity" />
+                </div>
+            </div>
+
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th>С, ч</th>
+                        <th>До, ч</th>
+                        <th>Температура, °C</th>
+                        <th>Допуск, °C</th>
+                        <th>Свет</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var slot in stage.Slots)
+                    {
+                        <tr>
+                            <td><input type="number" step="0.5" min="0" max="24" class="form-control form-control-sm" @bind="slot.StartHour" /></td>
+                            <td><input type="number" step="0.5" min="0" max="24" class="form-control form-control-sm" @bind="slot.EndHour" /></td>
+                            <td><input type="number" step="0.5" class="form-control form-control-sm" @bind="slot.TargetTemperature" /></td>
+                            <td><input type="number" step="0.5" class="form-control form-control-sm" @bind="slot.Tolerance" /></td>
+                            <td><input type="checkbox" class="form-check-input" @bind="slot.LightOn" /></td>
+                            <td><button class="btn btn-sm btn-outline-danger" @onclick="() => stage.Slots.Remove(slot)">✕</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <button class="btn btn-sm btn-outline-primary" @onclick="() => AddSlot(stage)">+ Слот</button>
+        </div>
+    </div>
+}
+
+<div class="mb-4">
+    <button class="btn btn-outline-primary me-2" @onclick="AddStage">+ Стадия</button>
+    <button class="btn btn-primary me-2" @onclick="SaveAsync" disabled="@busy">Сохранить план</button>
+    @if (model.Id != 0)
+    {
+        <button class="btn btn-outline-danger" @onclick="DeleteAsync" disabled="@busy">Удалить план</button>
+    }
+</div>
+
+@code {
+    private List<GrowthPlan> plans = new();
+    private PlanEditModel model = PlanEditModel.CreateDefault();
+    private int selectedPlanId;
+    private int planToStart;
+    private string? error;
+    private string? info;
+    private bool confirmFinish;
+    private bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Sim.StateChanged += OnStateChanged;
+        await LoadPlansAsync();
+    }
+    private void OnStateChanged() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Sim.StateChanged -= OnStateChanged;
+
+    private async Task LoadPlansAsync()
+    {
+        plans = await Facade.GetPlansAsync();
+        if (plans.Count > 0 && plans.All(p => p.Id != planToStart))
+            planToStart = plans[0].Id;
+    }
+
+    private void OnPlanSelected()
+    {
+        error = info = null;
+        model = selectedPlanId == 0
+            ? PlanEditModel.CreateDefault()
+            : PlanEditModel.From(plans.First(p => p.Id == selectedPlanId));
+    }
+
+    private void AddStage()
+    {
+        var next = model.Stages.Count == 0 ? 1 : model.Stages.Max(s => s.DayTo) + 1;
+        model.Stages.Add(StageEditModel.CreateDefault(next));
+    }
+
+    private static void AddSlot(StageEditModel stage)
+    {
+        var start = stage.Slots.Count == 0 ? 0 : stage.Slots.Max(s => s.EndHour);
+        stage.Slots.Add(new SlotEditModel { StartHour = Math.Min(start, 24), EndHour = 24, TargetTemperature = 22 });
+    }
+
+    // единый обработчик: показывает сообщение об ошибке предметной области вместо падения страницы
+    private async Task RunAsync(Func<Task> action, string? success = null)
+    {
+        error = info = null;
+        busy = true;
+        try
+        {
+            await action();
+            info = success;
+        }
+        catch (GreenhouseException ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        selectedPlanId = await Facade.SavePlanAsync(model.Id, model.ToDomain());
+        await LoadPlansAsync();
+        model = PlanEditModel.From(plans.First(p => p.Id == selectedPlanId));
+    }, "План сохранён.");
+
+    private Task DeleteAsync() => RunAsync(async () =>
+    {
+        await Facade.DeletePlanAsync(model.Id);
+        selectedPlanId = 0;
+        model = PlanEditModel.CreateDefault();
+        await LoadPlansAsync();
+    }, "План удалён.");
+
+    private Task StartCycleAsync() => RunAsync(async () =>
+    {
+        confirmFinish = false;
+        await Facade.StartCycleAsync(planToStart);
+    }, "Цикл выращивания запущен.");
+
+    private Task FinishCycleAsync() => RunAsync(async () =>
+    {
+        confirmFinish = false;
+        await Facade.FinishCycleAsync();
+    }, "Цикл выращивания завершён.");
+}

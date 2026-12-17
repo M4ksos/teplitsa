@@ -1,0 +1,98 @@
+@using Teplitsa.Domain
+@using Teplitsa.Web.Services
+@inject GreenhouseFacade Facade
+
+@* Схема теплицы (SVG): датчики и устройства рисуются по координатам из базы данных. *@
+@if (Model is not null)
+{
+    <svg viewBox="0 0 @Model.Width @Model.Height"
+         style="width:100%;max-width:1000px;border:1px solid #888;background:#fff">
+
+        @foreach (var a in Model.Actuators)
+        {
+            var id = a.Id;
+            <g transform="translate(@a.Position.X,@a.Position.Y)" style="cursor:pointer" @onclick="() => OnSelect.InvokeAsync(id)">
+                @if (a is LightSource)
+                {
+                    <circle r="10" fill="@(a.IsOn ? "#ffd43b" : "#dee2e6")" stroke="#f08c00" />
+                }
+                else if (a is Heater)
+                {
+                    <g>
+                        <rect x="-35" y="-11" width="70" height="22" rx="4"
+                              fill="@(a.IsOn ? "#51cf66" : "#ced4da")" stroke="#2b8a3e" />
+                        <text text-anchor="middle" dy="4" font-size="10">обогреватель</text>
+                    </g>
+                }
+                else if (a is Cooler)
+                {
+                    <g>
+                        <rect x="-11" y="-35" width="22" height="70" rx="4"
+                              fill="@(a.IsOn ? "#66d9e8" : "#fff")" stroke="#1098ad" stroke-width="3" />
+                        <text transform="rotate(-90)" text-anchor="middle" dy="4" font-size="10">кондиционер</text>
+                    </g>
+                }
+                else if (a is Humidifier)
+                {
+                    <polygon points="-18,-18 18,-18 26,18 -26,18"
+                             fill="@(a.IsOn ? "#9775fa" : "#ced4da")" stroke="#5f3dc4" />
+                }
+                else if (a is FertilizerDispenser)
+                {
+                    <polygon points="6,-14 -8,2 0,2 -6,14 8,-3 0,-3"
+                             fill="@(a.IsOn ? "#f59f00" : "#ced4da")" stroke="#5c3d00" />
+                }
+
+                @if (SelectedId == id)
+                {
+                    <rect x="-42" y="-26" width="84" height="52" fill="none"
+                          stroke="#1c7ed6" stroke-width="2" stroke-dasharray="5 3" />
+                }
+                @if (Facade.IsManual(id))
+                {
+                    <circle cx="30" cy="-18" r="6" fill="#f76707"><title>Ручной режим</title></circle>
+                }
+            </g>
+        }
+
+        @foreach (var s in Model.Sensors)
+        {
+            var id = s.Id;
+            var bad = s is ActiveSensor act && act.IsOutOfRange;
+            var x = Math.Clamp(s.Position.X, 30, Model.Width - 30);
+            var y = Math.Clamp(s.Position.Y, 20, Model.Height - 20);
+            <g transform="translate(@x,@y)" style="cursor:pointer" @onclick="() => OnSelect.InvokeAsync(id)">
+                <ellipse rx="26" ry="17" fill="@SensorColor(s)"
+                         stroke="@(bad ? "#e03131" : "#333")" stroke-width="@(bad ? 3 : 1)" />
+                <text text-anchor="middle" dy="4" font-size="12" fill="#fff">@Format(s)</text>
+                @if (SelectedId == id)
+                {
+                    <rect x="-32" y="-23" width="64" height="46" fill="none"
+                          stroke="#1c7ed6" stroke-width="2" stroke-dasharray="5 3" />
+                }
+            </g>
+        }
+    </svg>
+}
+
+@code {
+    [Parameter] public Greenhouse? Model { get; set; }
+    [Parameter] public Guid? SelectedId { get; set; }
+    [Parameter] public EventCallback<Guid> OnSelect { get; set; }
+
+    private static string SensorColor(Sensor s) => s.Type switch
+    {
+        SensorType.AirTemperature => "#4dabf7",
+        SensorType.AirHumidity => "#1c7ed6",
+        SensorType.PH => "#c92a2a",
+        _ => "#868e96"
+    };
+
+    private static string Format(Sensor s) => s.Type switch
+    {
+        SensorType.AirTemperature => $"{s.CurrentValue:F1}°",
+        SensorType.AirHumidity => $"{s.CurrentValue:F0}%",
+        SensorType.PH => $"{s.CurrentValue:F1}",
+        _ => $"{s.CurrentValue:F0}"
+    };
+}

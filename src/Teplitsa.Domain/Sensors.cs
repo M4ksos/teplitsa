@@ -1,6 +1,9 @@
 namespace Teplitsa.Domain;
 
-public abstract class Sensor
+/// <summary>Делегат для извещения об отклонении значения датчика от допустимого коридора.</summary>
+public delegate void DeviationHandler(ActiveSensor sensor, double value);
+
+public abstract class Sensor : IDevice
 {
     public Guid Id { get; private set; } = Guid.NewGuid();
     public SensorType Type { get; private set; }
@@ -9,33 +12,37 @@ public abstract class Sensor
 
     protected Sensor() { }                       // для EF Core
     protected Sensor(SensorType type) => Type = type;
+
+    /// <summary>Записать новое показание. Наследники могут расширить поведение.</summary>
+    public virtual void SetValue(double value) => CurrentValue = value;
 }
 
-// пассивный: хранит значение, отдаёт по запросу
+/// <summary>Пассивный датчик: хранит значение и отдаёт его по запросу.</summary>
 public class PassiveSensor : Sensor
 {
     private PassiveSensor() { }
     public PassiveSensor(SensorType type) : base(type) { }
 
     public double Read() => CurrentValue;
-    public void SetValue(double value) => CurrentValue = value;
 }
 
-// активный: сам следит за допуском и извещает об отклонении
+/// <summary>Активный датчик: сам следит за значением и извещает, когда оно выходит из допустимого коридора.</summary>
 public class ActiveSensor : Sensor
 {
     public double MinAllowed { get; set; }
     public double MaxAllowed { get; set; }
 
-    public event Action<ActiveSensor, double>? DeviationDetected;
+    public event DeviationHandler? DeviationDetected;
 
     private ActiveSensor() { }
     public ActiveSensor(SensorType type) : base(type) { }
 
-    public void UpdateValue(double value)
+    public bool IsOutOfRange => CurrentValue < MinAllowed || CurrentValue > MaxAllowed;
+
+    public override void SetValue(double value)
     {
-        CurrentValue = value;
-        if (value < MinAllowed || value > MaxAllowed)
+        base.SetValue(value);
+        if (IsOutOfRange)
             DeviationDetected?.Invoke(this, value);
     }
 }

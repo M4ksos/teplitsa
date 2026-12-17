@@ -1,0 +1,231 @@
+@page "/devices"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Operator")]
+@using Teplitsa.Domain
+@using Teplitsa.Web.Models
+@using Teplitsa.Web.Services
+@inject GreenhouseFacade Facade
+@inject GreenhouseSimulation Sim
+@implements IDisposable
+
+<PageTitle>Устройства</PageTitle>
+<h1>Устройства теплицы</h1>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">@error</div>
+}
+@if (info is not null)
+{
+    <div class="alert alert-success">@info</div>
+}
+
+@if (Sim.Greenhouse is null)
+{
+    <p>Загрузка…</p>
+}
+else
+{
+    <p class="text-muted">Нажмите на датчик или устройство на схеме, чтобы выделить его в таблице.</p>
+    <GreenhouseScheme Model="Sim.Greenhouse" SelectedId="selectedId" OnSelect="SelectDevice" />
+
+    <h4 class="mt-4">Ручное управление</h4>
+    <p>
+        Устройство, включённое или выключенное вручную, автоматика не трогает, пока вы не нажмёте «Авто»
+        или не отмените все действия с ним.
+    </p>
+    <div class="mb-3">
+        <button class="btn btn-outline-secondary" @onclick="UndoAsync">Отменить последнее действие</button>
+        @{
+            var history = Facade.CommandHistory();
+        }
+        @if (history.Count > 0)
+        {
+            <span class="ms-3 text-muted">Последние действия: @string.Join(" → ", history)</span>
+        }
+    </div>
+
+    <table class="table table-sm align-middle">
+        <thead>
+            <tr><th>Устройство</th><th>Точка</th><th>Состояние</th><th>Режим</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var a in Sim.Greenhouse.Actuators.OrderBy(x => x.Type).ThenBy(x => x.Position.X))
+            {
+                var manual = Facade.IsManual(a.Id);
+                <tr class="@(selectedId == a.Id ? "table-primary" : "")">
+                    <td>@Names.Actuator(a.Type)</td>
+                    <td>(@a.Position.X; @a.Position.Y)</td>
+                    <td>@(a.IsOn ? "включено" : "выключено")</td>
+                    <td>@(manual ? "ручной" : "авто")</td>
+                    <td class="text-nowrap">
+                        <button class="btn btn-sm btn-success" @onclick="() => RunAsync(() => Facade.SwitchDeviceAsync(a.Id, true))">Вкл</button>
+                        <button class="btn btn-sm btn-secondary" @onclick="() => RunAsync(() => Facade.SwitchDeviceAsync(a.Id, false))">Выкл</button>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@(!manual)" @onclick="() => RunAsync(() => Facade.ReleaseDeviceAsync(a.Id))">Авто</button>
+                        <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveActuatorAsync(a.Id)">Удалить</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <h4 class="mt-4">Датчики</h4>
+    <table class="table table-sm align-middle">
+        <thead>
+            <tr><th>Датчик</th><th>Тип</th><th>Точка</th><th>Значение</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var s in Sim.Greenhouse.Sensors.OrderBy(x => x.Type).ThenBy(x => x.Position.X))
+            {
+                <tr class="@(selectedId == s.Id ? "table-primary" : "")">
+                    <td>@Names.Sensor(s.Type)</td>
+                    <td>@(s is ActiveSensor ? "активный" : "пассивный")</td>
+                    <td>(@s.Position.X; @s.Position.Y)</td>
+                    <td>@s.CurrentValue.ToString("F1")</td>
+                    <td>
+                        <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveSensorAsync(s.Id)">Удалить</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    <h4 class="mt-4">Размещение и перенос</h4>
+    <div class="row g-2 align-items-end mb-2" style="max-width:820px">
+        <div class="col-12 col-md-3">
+            <label class="form-label">Что добавить</label>
+            <select class="form-select" @bind="kind">
+                <option value="actuator">Устройство</option>
+                <option value="sensor">Датчик</option>
+            </select>
+        </div>
+
+        @if (kind == "sensor")
+        {
+            <div class="col-12 col-md-4">
+                <label class="form-label">Тип датчика</label>
+                <select class="form-select" @bind="newSensorType">
+                    @foreach (var t in Names.SupportedSensors)
+                    {
+                        <option value="@t">@Names.Sensor(t)</option>
+                    }
+                </select>
+            </div>
+            <div class="col-12 col-md-2">
+                <div class="form-check mb-2">
+                    <input id="active" type="checkbox" class="form-check-input" @bind="newActive" />
+                    <label for="active" class="form-check-label">Активный</label>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="col-12 col-md-4">
+                <label class="form-label">Тип устройства</label>
+                <select class="form-select" @bind="newActuatorType">
+                    @foreach (var t in Enum.GetValues<ActuatorType>())
+                    {
+                        <option value="@t">@Names.Actuator(t)</option>
+                    }
+                </select>
+            </div>
+        }
+    </div>
+    <div class="row g-2 align-items-end mb-3" style="max-width:520px">
+        <div class="col-4">
+            <label class="form-label">X (0–@Sim.Greenhouse.Width)</label>
+            <input type="number" class="form-control" @bind="newX" />
+        </div>
+        <div class="col-4">
+            <label class="form-label">Y (0–@Sim.Greenhouse.Height)</label>
+            <input type="number" class="form-control" @bind="newY" />
+        </div>
+        <div class="col-4">
+            <button class="btn btn-primary" @onclick="AddAsync">Добавить</button>
+        </div>
+    </div>
+
+    @if (selectedId.HasValue)
+    {
+        <div class="mb-3">
+            <button class="btn btn-outline-primary" @onclick="MoveAsync">Перенести выбранное устройство в точку X, Y</button>
+            <button class="btn btn-outline-secondary ms-2" @onclick="() => selectedId = null">Снять выделение</button>
+        </div>
+    }
+
+    <h4 class="mt-4">Журнал событий</h4>
+    var log = Sim.GetLog();
+    @if (log.Count == 0)
+    {
+        <p class="text-muted">Событий пока нет.</p>
+    }
+    else
+    {
+        <ul style="font-size:0.9em;list-style:none;padding-left:0">
+            @foreach (var line in log.Take(8))
+            {
+                <li>@line</li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    private Guid? selectedId;
+    private string kind = "actuator";
+    private SensorType newSensorType = SensorType.AirTemperature;
+    private ActuatorType newActuatorType = ActuatorType.Heater;
+    private bool newActive = true;
+    private int newX = 400;
+    private int newY = 200;
+    private string? error;
+    private string? info;
+
+    protected override void OnInitialized() => Sim.StateChanged += OnStateChanged;
+
+    private void OnStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Sim.StateChanged -= OnStateChanged;
+
+    // единый обработчик: ошибки предметной области показываем пользователю, а не роняем страницу
+    private async Task RunAsync(Func<Task> action, string? success = null)
+    {
+        error = info = null;
+        try
+        {
+            await action();
+            info = success;
+        }
+        catch (GreenhouseException ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private void SelectDevice(Guid id)
+    {
+        selectedId = id;
+        var device = Sim.Greenhouse?.Devices.FirstOrDefault(d => d.Id == id);
+        if (device is not null)
+        {
+            newX = device.Position.X;
+            newY = device.Position.Y;
+        }
+    }
+
+    private Task MoveAsync() => selectedId is Guid id
+        ? RunAsync(() => Facade.MoveDeviceAsync(id, newX, newY), "Устройство перенесено.")
+        : Task.CompletedTask;
+
+    private Task AddAsync() => RunAsync(
+        () => kind == "sensor"
+            ? Facade.PlaceSensorAsync(newSensorType, newActive, newX, newY)
+            : Facade.PlaceActuatorAsync(newActuatorType, newX, newY),
+        "Добавлено.");
+
+    private Task RemoveActuatorAsync(Guid id) => RunAsync(() => Facade.RemoveDeviceAsync(id), "Устройство удалено.");
+
+    private Task RemoveSensorAsync(Guid id) => RunAsync(() => Facade.RemoveDeviceAsync(id), "Датчик удалён.");
+
+    private Task UndoAsync() => RunAsync(Facade.UndoLastCommandAsync, "Последнее действие отменено.");
+}
